@@ -1,4 +1,5 @@
 //! Cycle-accurate ARM7TDMI CPU core used by the emulator.
+mod arm;
 mod registers;
 mod thumb;
 
@@ -64,8 +65,8 @@ impl Cpu {
     /// Executes a single instruction and returns the number of cycles consumed.
     ///
     /// # Errors
-    /// Returns [`CpuError::ArmNotImplemented`] when the CPU attempts to run an ARM opcode,
-    /// which is not yet supported.
+    /// Returns [`CpuError::ArmNotImplemented`] when the CPU encounters an ARM opcode that is
+    /// not part of the currently supported subset.
     pub fn step(&mut self, bus: &mut SystemBus) -> StepResult {
         if self.registers.cpsr().thumb() {
             let pc = self.registers.pc();
@@ -76,8 +77,16 @@ impl Cpu {
             Ok(elapsed)
         } else {
             let pc = self.registers.pc();
+            let fetch_pc = pc;
             let opcode = bus.read_u32(pc);
-            Err(CpuError::ArmNotImplemented(opcode))
+            self.registers.set_pc(pc.wrapping_add(4));
+            match arm::execute(self, bus, opcode, fetch_pc) {
+                Ok(elapsed) => {
+                    self.cycles += u64::from(elapsed);
+                    Ok(elapsed)
+                }
+                Err(err) => Err(err),
+            }
         }
     }
 }
@@ -97,6 +106,17 @@ mod tests {
         (cpu, bus)
     }
 
+    fn setup_arm_cpu(code: &[u32], entry: u32) -> (Cpu, SystemBus) {
+        let mut cpu = Cpu::new();
+        let mut bus = SystemBus::new();
+        for (index, instr) in code.iter().enumerate() {
+            let addr = entry + (index as u32 * 4);
+            bus.write_u32(addr, *instr);
+        }
+        cpu.reset(entry, false);
+        (cpu, bus)
+    }
+
     #[test]
     fn executes_basic_thumb_program() {
         let entry = 0x0300_0000;
@@ -108,6 +128,39 @@ mod tests {
 
         assert_eq!(cpu.registers().get(0), 5);
         assert_eq!(cpu.registers().pc(), entry + 4);
+    }
+
+    #[test]
+    fn executes_basic_arm_program() {
+        let entry = 0x0200_0000;
+        let program = [
+            0xE3A00001, // MOV r0, #1
+            0xE2800002, // ADD r0, r0, #2
+            0xEA000000, // B to skip next instruction
+            0xE2401001, // SUB r1, r0, #1 (skipped)
+            0xE3A02005, // MOV r2, #5
+        ];
+        let (mut cpu, mut bus) = setup_arm_cpu(&program, entry);
+
+        cpu.step(&mut bus).unwrap();
+        cpu.step(&mut bus).unwrap();
+        cpu.step(&mut bus).unwrap();
+        cpu.step(&mut bus).unwrap();
+
+        assert_eq!(cpu.registers().get(0), 3);
+        assert_eq!(cpu.registers().get(1), 0);
+        assert_eq!(cpu.registers().get(2), 5);
+        assert_eq!(cpu.registers().pc(), entry + 20);
+    }
+
+    #[test]
+    fn unsupported_arm_instruction_returns_error() {
+        let entry = 0x0200_0100;
+        let program = [0xE12FFF1E]; // BX LR (not yet implemented)
+        let (mut cpu, mut bus) = setup_arm_cpu(&program, entry);
+
+        let err = cpu.step(&mut bus).unwrap_err();
+        assert!(matches!(err, CpuError::ArmNotImplemented(_)));
     }
 
     #[test]

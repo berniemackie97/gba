@@ -20,7 +20,8 @@ The CLI crate depends on gba-core, builds a tracing subscriber around the standa
 
 ## Control Flow
 
-1. Front-ends construct a Gba, optionally load a ROM, and call eset(entry, thumb).
+1. Front-ends construct a Gba, optionally load a ROM, and call 
+eset(entry, thumb).
 2. Gba::step delegates to Cpu::step, which fetches via the bus, executes THUMB instructions against the register file, and returns the consumed cycle count.
 3. The system bus mediates all memory access, calling into cartridge data or mirrored RAM blocks as needed; interrupt registers are surfaced via typed getters/setters.
 4. The scheduler is prepared for subsystem integration (timers, DMA, display) and provides an event queue the CPU/front-end can poll while advancing emulation time.
