@@ -1,0 +1,13 @@
+[package]
+name = "gba-frontend-cli"
+version = "0.1.0"
+edition = "2024"
+description = "Reference CLI front-end for the gba-core emulator"
+license = "MIT"
+
+[dependencies]
+gba-core = { path = "../gba-core" }
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }

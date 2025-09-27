@@ -1,0 +1,16 @@
+[package]
+name = "gba-core"
+version = "0.1.0"
+edition = "2024"
+description = "GBA emulator core library"
+authors = ["Codex AI <codex@example.com>"]
+license = "MIT"
+repository = "https://example.com/gba"
+keywords = ["gba", "emulator", "arm", "gameboy-advance"]
+categories = ["emulators", "game-development"]
+
+[dependencies]
+bitflags = "2.4"
+thiserror = "2.0"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+smallvec = "1.13"

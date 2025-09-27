@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "crates/gba-core",
+    "crates/gba-frontend-cli"
+]
+resolver = "2"
