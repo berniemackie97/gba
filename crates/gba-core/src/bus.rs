@@ -1,7 +1,7 @@
 //! Memory bus and hardware register emulation.
-use std::convert::TryInto;
 use crate::cartridge::Cartridge;
 use crate::interrupts::{InterruptController, InterruptFlags};
+use std::convert::TryInto;
 
 const BIOS_SIZE: usize = 0x4000;
 const WRAM_SIZE: usize = 0x40000;
@@ -17,7 +17,6 @@ fn boxed_filled<const N: usize>(value: u8) -> Box<[u8; N]> {
         .try_into()
         .expect("invalid boxed slice length")
 }
-
 
 /// System bus mapping CPU addresses to emulated components.
 #[derive(Debug, Clone)]
@@ -98,6 +97,10 @@ impl SystemBus {
     }
 
     /// Reads a 32-bit little-endian value (address aligned on 4 bytes).
+    ///
+    /// # Panics
+    /// Panics if the internal conversion from the small loop index to `u32` fails;
+    /// this cannot occur in practice because the loop iterates over four bytes only.
     #[must_use]
     pub fn read_u32(&self, addr: u32) -> u32 {
         let mut bytes = [0u8; 4];
@@ -148,6 +151,10 @@ impl SystemBus {
     }
 
     /// Writes a 32-bit little-endian value.
+    ///
+    /// # Panics
+    /// Panics if the internal conversion from the small loop index to `u32` fails;
+    /// this cannot occur in practice because the loop iterates over four bytes only.
     pub fn write_u32(&mut self, addr: u32, value: u32) {
         for (offset, byte) in value.to_le_bytes().iter().enumerate() {
             let offset = u32::try_from(offset).expect("offset < 4");

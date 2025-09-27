@@ -1,6 +1,6 @@
 //! Game Pak cartridge parsing and metadata helpers.
-use std::fmt;
 use std::convert::TryFrom;
+use std::fmt;
 
 use thiserror::Error;
 
@@ -115,8 +115,8 @@ impl Cartridge {
 
         let checksum_region = &rom[0xA0..=0xBC];
         let sum: u16 = checksum_region.iter().map(|&b| u16::from(b)).sum();
-        let computed = u8::try_from(0x19u16.wrapping_sub(sum) & 0x00FF)
-            .expect("checksum fits in u8");
+        let computed =
+            u8::try_from(0x19u16.wrapping_sub(sum) & 0x00FF).expect("checksum fits in u8");
         if computed != expected {
             return Err(CartridgeError::InvalidChecksum { expected, computed });
         }

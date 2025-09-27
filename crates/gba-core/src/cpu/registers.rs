@@ -86,7 +86,6 @@ impl Cpsr {
     pub fn set_bits(&mut self, value: u32) {
         let mode_bits = value & 0x1F;
         self.mode = match mode_bits {
-            0b10000 => CpuMode::User,
             0b10001 => CpuMode::Fiq,
             0b10010 => CpuMode::Irq,
             0b10011 => CpuMode::Supervisor,

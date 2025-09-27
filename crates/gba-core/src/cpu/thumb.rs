@@ -1,5 +1,6 @@
 use super::{Cpu, StatusFlags};
 use crate::bus::SystemBus;
+use std::convert::TryFrom;
 
 #[derive(Debug, Clone, Copy)]
 enum ShiftKind {
@@ -140,6 +141,7 @@ enum ThumbInstruction {
     Undefined(u16),
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
     match decode(opcode) {
         ThumbInstruction::MoveShifted {
@@ -173,7 +175,7 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
         } => {
             let lhs = cpu.registers().get(rn as usize);
             let rhs = if immediate {
-                imm3 as u32
+                u32::from(imm3)
             } else {
                 cpu.registers().get(rm as usize)
             };
@@ -191,12 +193,12 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
         ThumbInstruction::Immediate { kind, rd, imm } => {
             match kind {
                 ImmediateKind::Mov => {
-                    cpu.registers_mut().set(rd as usize, imm as u32);
-                    cpu.registers_mut().cpsr_mut().set_nz(imm as u32);
+                    cpu.registers_mut().set(rd as usize, u32::from(imm));
+                    cpu.registers_mut().cpsr_mut().set_nz(u32::from(imm));
                 }
                 ImmediateKind::Cmp => {
                     let lhs = cpu.registers().get(rd as usize);
-                    let (result, carry, overflow) = add_with_carry(lhs, !(imm as u32), true);
+                    let (result, carry, overflow) = add_with_carry(lhs, !(u32::from(imm)), true);
                     let cpsr = cpu.registers_mut().cpsr_mut();
                     cpsr.set_nz(result);
                     cpsr.set_carry(carry);
@@ -204,7 +206,7 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
                 }
                 ImmediateKind::Add => {
                     let lhs = cpu.registers().get(rd as usize);
-                    let (result, carry, overflow) = add_with_carry(lhs, imm as u32, false);
+                    let (result, carry, overflow) = add_with_carry(lhs, u32::from(imm), false);
                     cpu.registers_mut().set(rd as usize, result);
                     let cpsr = cpu.registers_mut().cpsr_mut();
                     cpsr.set_nz(result);
@@ -213,7 +215,7 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
                 }
                 ImmediateKind::Sub => {
                     let lhs = cpu.registers().get(rd as usize);
-                    let (result, carry, overflow) = add_with_carry(lhs, !(imm as u32), true);
+                    let (result, carry, overflow) = add_with_carry(lhs, !(u32::from(imm)), true);
                     cpu.registers_mut().set(rd as usize, result);
                     let cpsr = cpu.registers_mut().cpsr_mut();
                     cpsr.set_nz(result);
@@ -231,15 +233,15 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
                 AluOp::And => (destination & operand, carry_in, false, true),
                 AluOp::Eor => (destination ^ operand, carry_in, false, true),
                 AluOp::Lsl => {
-                    let (shifted, carry_flag) = lsl(destination, (operand & 0xFF) as u8, carry_in);
+                    let (shifted, carry_flag) = lsl(destination, lower_byte(operand), carry_in);
                     (shifted, carry_flag, false, true)
                 }
                 AluOp::Lsr => {
-                    let (shifted, carry_flag) = lsr(destination, (operand & 0xFF) as u8, carry_in);
+                    let (shifted, carry_flag) = lsr(destination, lower_byte(operand), carry_in);
                     (shifted, carry_flag, false, true)
                 }
                 AluOp::Asr => {
-                    let (shifted, carry_flag) = asr(destination, (operand & 0xFF) as u8, carry_in);
+                    let (shifted, carry_flag) = asr(destination, lower_byte(operand), carry_in);
                     (shifted, carry_flag, false, true)
                 }
                 AluOp::Adc => {
@@ -254,7 +256,7 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
                 }
                 AluOp::Ror => {
                     let (rotated, carry_flag, overflow_flag) =
-                        ror(destination, (operand & 0xFF) as u8, carry_in);
+                        ror(destination, lower_byte(operand), carry_in);
                     (rotated, carry_flag, overflow_flag, true)
                 }
                 AluOp::Tst => (destination & operand, carry_in, false, false),
@@ -384,9 +386,23 @@ pub(super) fn execute(cpu: &mut Cpu, bus: &mut SystemBus, opcode: u16) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn decode(opcode: u16) -> ThumbInstruction {
     if opcode & 0xE000 == 0x0000 {
-        if opcode & 0x1800 != 0x1800 {
+        if opcode & 0x1800 == 0x1800 {
+            ThumbInstruction::AddSub {
+                kind: if (opcode >> 9) & 0x1 == 1 {
+                    AddSubKind::Sub
+                } else {
+                    AddSubKind::Add
+                },
+                rn: extract_bits(opcode, 3, 0x7),
+                rm: extract_bits(opcode, 6, 0x7),
+                rd: extract_bits(opcode, 0, 0x7),
+                immediate: (opcode >> 10) & 0x1 == 1,
+                imm3: extract_bits(opcode, 6, 0x7),
+            }
+        } else {
             let kind = match (opcode >> 11) & 0x3 {
                 0b00 => ShiftKind::Lsl,
                 0b01 => ShiftKind::Lsr,
@@ -394,22 +410,9 @@ fn decode(opcode: u16) -> ThumbInstruction {
             };
             ThumbInstruction::MoveShifted {
                 kind,
-                offset: ((opcode >> 6) & 0x1F) as u8,
-                rm: ((opcode >> 3) & 0x7) as u8,
-                rd: (opcode & 0x7) as u8,
-            }
-        } else {
-            ThumbInstruction::AddSub {
-                kind: if (opcode >> 9) & 0x1 == 1 {
-                    AddSubKind::Sub
-                } else {
-                    AddSubKind::Add
-                },
-                rn: ((opcode >> 3) & 0x7) as u8,
-                rm: ((opcode >> 6) & 0x7) as u8,
-                rd: (opcode & 0x7) as u8,
-                immediate: (opcode >> 10) & 0x1 == 1,
-                imm3: ((opcode >> 6) & 0x7) as u8,
+                offset: extract_bits(opcode, 6, 0x1F),
+                rm: extract_bits(opcode, 3, 0x7),
+                rd: extract_bits(opcode, 0, 0x7),
             }
         }
     } else if opcode & 0xE000 == 0x2000 {
@@ -421,8 +424,8 @@ fn decode(opcode: u16) -> ThumbInstruction {
         };
         ThumbInstruction::Immediate {
             kind,
-            rd: ((opcode >> 8) & 0x7) as u8,
-            imm: (opcode & 0xFF) as u8,
+            rd: extract_bits(opcode, 8, 0x7),
+            imm: extract_bits(opcode, 0, 0xFF),
         }
     } else if opcode & 0xFC00 == 0x4000 {
         let op = match (opcode >> 6) & 0xF {
@@ -445,13 +448,21 @@ fn decode(opcode: u16) -> ThumbInstruction {
         };
         ThumbInstruction::Alu {
             op,
-            rm: ((opcode >> 3) & 0x7) as u8,
-            rd: (opcode & 0x7) as u8,
+            rm: extract_bits(opcode, 3, 0x7),
+            rd: extract_bits(opcode, 0, 0x7),
         }
     } else if opcode & 0xFC00 == 0x4400 {
         let op_bits = (opcode >> 8) & 0x3;
-        let rm = ((((opcode >> 6) & 0x1) << 3) | ((opcode >> 3) & 0x7)) as u8;
-        let rd = ((((opcode >> 7) & 0x1) << 3) | (opcode & 0x7)) as u8;
+        let rm = {
+            let high = u16::from(extract_bits(opcode, 6, 0x1)) << 3;
+            let low = u16::from(extract_bits(opcode, 3, 0x7));
+            u8::try_from(high | low).expect("register index fits in 4 bits")
+        };
+        let rd = {
+            let high = u16::from(extract_bits(opcode, 7, 0x1)) << 3;
+            let low = u16::from(extract_bits(opcode, 0, 0x7));
+            u8::try_from(high | low).expect("register index fits in 4 bits")
+        };
         match op_bits {
             0b00 => ThumbInstruction::HiRegister {
                 op: HiRegisterOp::Add,
@@ -472,8 +483,8 @@ fn decode(opcode: u16) -> ThumbInstruction {
         }
     } else if opcode & 0xF800 == 0x4800 {
         ThumbInstruction::LoadLiteral {
-            rd: ((opcode >> 8) & 0x7) as u8,
-            imm: (opcode & 0xFF) as u8,
+            rd: extract_bits(opcode, 8, 0x7),
+            imm: extract_bits(opcode, 0, 0xFF),
         }
     } else if opcode & 0xF800 == 0x5000 {
         let kind = match (opcode >> 9) & 0x3 {
@@ -484,9 +495,9 @@ fn decode(opcode: u16) -> ThumbInstruction {
         };
         ThumbInstruction::LoadStoreRegister {
             kind,
-            rm: ((opcode >> 6) & 0x7) as u8,
-            rb: ((opcode >> 3) & 0x7) as u8,
-            rd: (opcode & 0x7) as u8,
+            rm: extract_bits(opcode, 6, 0x7),
+            rb: extract_bits(opcode, 3, 0x7),
+            rd: extract_bits(opcode, 0, 0x7),
         }
     } else if opcode & 0xF000 == 0x6000 {
         let kind = match (opcode >> 11) & 0x3 {
@@ -497,15 +508,15 @@ fn decode(opcode: u16) -> ThumbInstruction {
         };
         ThumbInstruction::LoadStoreImmediate {
             kind,
-            rb: ((opcode >> 3) & 0x7) as u8,
-            rd: (opcode & 0x7) as u8,
-            offset: ((opcode >> 6) & 0x1F) as u8,
+            rb: extract_bits(opcode, 3, 0x7),
+            rd: extract_bits(opcode, 0, 0x7),
+            offset: extract_bits(opcode, 6, 0x1F),
         }
     } else if opcode & 0xF000 == 0xA000 {
         ThumbInstruction::AddPcSp {
             use_sp: (opcode & 0x0800) != 0,
-            rd: ((opcode >> 8) & 0x7) as u8,
-            imm: (opcode & 0xFF) as u8,
+            rd: extract_bits(opcode, 8, 0x7),
+            imm: extract_bits(opcode, 0, 0xFF),
         }
     } else if opcode & 0xF000 == 0xD000 {
         let cond = match (opcode >> 8) & 0xF {
@@ -525,7 +536,7 @@ fn decode(opcode: u16) -> ThumbInstruction {
             0xD => Condition::Le,
             _ => return ThumbInstruction::Undefined(opcode),
         };
-        let offset = sign_extend_branch8((opcode & 0xFF) as u8);
+        let offset = sign_extend_branch8(extract_bits(opcode, 0, 0xFF));
         ThumbInstruction::Branch(BranchKind::Conditional(cond, offset))
     } else if opcode & 0xF800 == 0xE000 {
         let offset = sign_extend_branch11(opcode & 0x7FF);
@@ -535,6 +546,18 @@ fn decode(opcode: u16) -> ThumbInstruction {
     }
 }
 
+#[inline]
+#[allow(clippy::cast_possible_truncation)]
+fn lower_byte(value: u32) -> u8 {
+    (value & 0xFF) as u8
+}
+
+#[inline]
+#[allow(clippy::cast_possible_truncation)]
+fn extract_bits(value: u16, shift: u8, mask: u16) -> u8 {
+    ((value >> shift) & mask) as u8
+}
+
 fn memory_access(kind: LoadStoreKind, addr: u32, rd: u8, cpu: &mut Cpu, bus: &mut SystemBus) {
     match kind {
         LoadStoreKind::StoreWord => {
@@ -542,7 +565,8 @@ fn memory_access(kind: LoadStoreKind, addr: u32, rd: u8, cpu: &mut Cpu, bus: &mu
             bus.write_u32(addr & !3, value);
         }
         LoadStoreKind::StoreByte => {
-            let value = cpu.registers().get(rd as usize) as u8;
+            let value =
+                u8::try_from(cpu.registers().get(rd as usize) & 0xFF).expect("byte truncation");
             bus.write_u8(addr, value);
         }
         LoadStoreKind::LoadWord => {
@@ -551,7 +575,7 @@ fn memory_access(kind: LoadStoreKind, addr: u32, rd: u8, cpu: &mut Cpu, bus: &mu
         }
         LoadStoreKind::LoadByte => {
             let value = bus.read_u8(addr);
-            cpu.registers_mut().set(rd as usize, value as u32);
+            cpu.registers_mut().set(rd as usize, u32::from(value));
         }
     }
 }
